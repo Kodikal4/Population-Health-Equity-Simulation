@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Health Equity Simulation</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Font Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden; /* Prevent scrolling if the 3D canvas fills the screen */
+        }
+        #root {
+            min-height: 100vh; /* Ensure it takes full viewport height */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between; /* Space out top title, middle 3D, bottom controls */
+            background-color: #1a202c; /* Dark background to match scene */
+            color: #e2e8f0; /* Light text for contrast */
+            padding: 1rem; /* Add some padding around the whole app */
+        }
+        /* Styles for the 3D scene container to ensure it takes available space */
+        .three-d-scene-container {
+            width: 100%; /* Take full width of parent div */
+            height: 60vh; /* Adjusted for larger screen, allowing space for controls */
+            min-height: 400px;
+            background-color: #282c34; /* Match Three.js scene background */
+            position: relative; /* For message box positioning */
+            border-radius: 0.5rem; /* Added rounded corners */
+            overflow: hidden; /* Ensure canvas stays within bounds */
+        }
+        .three-d-scene-container canvas {
+            display: block; /* Remove extra space below canvas */
+        }
+
+        /* Message Box styling */
+        .message-box {
+            position: absolute;
+            top: 1rem; /* Adjust as needed */
+            left: 50%;
+            transform: translateX(-50%);
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            z-index: 100;
+            transition: opacity 0.3s ease-in-out;
+            opacity: 1;
+            white-space: nowrap; /* Prevent text wrapping */
+        }
+        .message-box.hidden {
+            opacity: 0;
+            pointer-events: none; /* Make it not clickable when hidden */
+        }
+
+        /* Styles for the bottom control panel */
+        .control-panel {
+            background-color: #2d3748; /* Darker background for controls */
+            padding: 1rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 -4px 6px rgba(0, 0, 0, 0.1);
+            margin-top: 1rem;
+            width: 90%; /* Adjust width to match general layout */
+            max-width: 900px; /* Max width for larger screens */
+            display: flex;
+            flex-wrap: wrap; /* Allow wrapping on smaller screens */
+            justify-content: space-around;
+            align-items: center;
+            gap: 1rem; /* Space between items */
+        }
+
+        .stat-item {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+        .stat-value {
+            font-size: 1.5rem;
+            font-weight: 700;
+        }
+
+        .policy-select {
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            background-color: #4a5568;
+            color: #e2e8f0;
+            border: 1px solid #4a5568;
+            outline: none;
+            cursor: pointer;
+        }
+        .policy-select:focus {
+            border-color: #63b3ed;
+            box-shadow: 0 0 0 2px rgba(99, 179, 237, 0.5);
+        }
+
+        .button-primary {
+            padding: 0.75rem 1.5rem;
+            background-color: #4c51bf;
+            color: white;
+            border-radius: 0.5rem;
+            font-weight: 600;
+            transition: background-color 0.2s, transform 0.2s;
+            cursor: pointer;
+            border: none;
+            outline: none;
+        }
+        .button-primary:hover {
+            background-color: #5a64d1;
+            transform: translateY(-2px);
+        }
+        .button-primary:active {
+            transform: translateY(0);
+        }
+        .button-primary:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-100">
+    <div id="root"></div>
+
+    <!-- React CDN -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX transformation in browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- OrbitControls.js (for camera control) -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <!-- SVGLoader.js is not strictly needed for spheres but was in earlier versions, keeping for broad compatibility if needed later -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/SVGLoader.js"></script>
+    <!-- D3.js CDN (still included if any auxiliary logic from previous version implicitly uses it, but not actively rendered) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+    <!-- Tone.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/tone@14.7.77/build/Tone.min.js"></script>
+
+
+    <script type="text/babel">
+        // Import necessary React hooks (these are available globally when React/ReactDOM are loaded this way)
+        const { useState, useEffect, useCallback, useRef } = React;
+
+        // --- Global Game State Variables ---
+        const MIN_GROUPS_FOR_GAME_END = 5; // Minimum groups before game end conditions are checked
+        const WIN_ACCESS_SCORE_THRESHOLD = 0.85; // Average access score for winning
+        const LOSE_ACCESS_SCORE_THRESHOLD = 0.50; // Average access score for losing
+
+        // Tone.js Synthesizers (initialized once globally or managed in a ref within App)
+        let winSynth = null;
+        let loseSynth = null;
+        // Check if Tone is defined before initializing synths
+        if (typeof Tone !== 'undefined') {
+            if (!winSynth) { // Ensure they are only created once
+                winSynth = new Tone.Synth().toDestination();
+            }
+            if (!loseSynth) {
+                loseSynth = new Tone.Synth().toDestination();
+            }
+        }
+
+        /**
+         * GroupData Class
+         * Represents a single population group with its characteristics.
+         */
+        class GroupData {
+            constructor(name, diabetes_amount, access_score, score_highsess, score_lowsess, monthly_income) {
+                this.name = name;
+                this.diabetes_amount = diabetes_amount;
+                this.access_score = access_score;
+                this.score_highsess = score_highsess;
+                this.score_lowsess = score_lowsess;
+                this.monthly_income = monthly_income;
+                this.id = 'group-' + Date.now() + '-' + Math.floor(Math.random() * 1000); // Unique ID for DOM element
+            }
+        }
+
+        /**
+         * HealthDataModel Class
+         * Manages all global health-related data, policies, and population groups.
+         * Provides methods for calculations and data manipulation.
+         */
+        class HealthDataModel {
+            constructor() {
+                this.income_levels = ["Low Income", "Medium Income", "High Income"];
+                this.monthly_income_thresholds = [2000.0, 4500.0, 6000.0];
+                this.insulin_cost = 500.0;
+
+                this.subsidy_tiers = [
+                    { cost_before: 2500.00, subsidy_amount: 1000.0 },
+                    { cost_before: 1500.00, subsidy_amount: 500.0 },
+                    { cost_before: 1000.00, subsidy_amount: 0 }
+                ];
+
+                this.population_groups = []; // Array to hold GroupData instances
+            }
+
+            getInsulinBaseCost() { return this.insulin_cost; }
+            setInsulinBaseCost(cost) { this.insulin_cost = cost; }
+            getIncomeLevels() { return this.income_levels; }
+            getMonthlyIncomeThresholds() { return this.monthly_income_thresholds; }
+            setMonthlyIncomeThreshold(index, value) {
+                if (index >= 0 && index < this.monthly_income_thresholds.length) {
+                    this.monthly_income_thresholds[index] = value;
+                }
+            }
+            getSubsidyTiers() { return this.subsidy_tiers; }
+            addSubsidyTier(cost_before, subsidy_amount) {
+                this.subsidy_tiers.push({ cost_before, subsidy_amount });
+                this.subsidy_tiers.sort((a, b) => b.cost_before - a.cost_before); // Sort by cost_before descending
+            }
+            removeSubsidyTier(index) {
+                if (index >= 0 && index < this.subsidy_tiers.length) {
+                    this.subsidy_tiers.splice(index, 1);
+                }
+            }
+            // Calculates how much of a person's monthly income goes to insulin cost
+            calculateRelativeBurden() {
+                const burden = [];
+                for (let i = 0; i < this.monthly_income_thresholds.length; i++) {
+                    const effectiveIncome = this.monthly_income_thresholds[i];
+                    const costAfterSubsidy = this.applySubsidy(this.insulin_cost);
+
+                    if (effectiveIncome > 0) {
+                        burden.push(((costAfterSubsidy / effectiveIncome) * 100.0).toFixed(2));
+                    } else {
+                        burden.push('N/A');
+                    }
+                }
+                return burden;
+            }
+            // Calculates insulin cost after applying the most generous applicable subsidy
+            applySubsidy(baseCost) {
+                for (const tier of this.subsidy_tiers) {
+                    if (baseCost >= tier.cost_before) {
+                        return Math.max(0, baseCost - tier.subsidy_amount);
+                    }
+                }
+                return baseCost; // No subsidy applied if no tier matches
+            }
+
+            calculateInsulinCostAfterSubsidy() {
+                const results = [];
+                this.subsidy_tiers.forEach(tier => {
+                    const cost_after = tier.cost_before - tier.subsidy_amount;
+                    results.push({
+                        cost_before: tier.cost_before.toFixed(2),
+                        subsidy_amount: tier.subsidy_amount.toFixed(2),
+                        cost_after: cost_after.toFixed(2)
+                    });
+                });
+                return results;
+            }
+            addGroup(newGroup) { this.population_groups.push(newGroup); }
+            findGroup(name) { return this.population_groups.find(group => group.name === name) || null; }
+            calculateAverageAccessScore() {
+                if (this.population_groups.length === 0) {
+                    return 0.0;
+                }
+                let totalScore = 0.0;
+                for (const group of this.population_groups) {
+                    totalScore += group.access_score;
+                }
+                return (totalScore / this.population_groups.length); // Return raw number for comparison
+            }
+            reset() {
+                this.population_groups = [];
+                this.insulin_cost = 500.0;
+                this.monthly_income_thresholds = [2000.0, 4500.0, 6000.0];
+                this.subsidy_tiers = [
+                    { cost_before: 2500.00, subsidy_amount: 1000.0 },
+                    { cost_before: 1500.00, subsidy_amount: 500.0 },
+                    { cost_before: 1000.00, subsidy_amount: 0 }
+                ];
+            }
+        }
+
+        // Instantiate the model once
+        const healthDataInstance = new HealthDataModel();
+
+        // --- ThreeDHealthScene Component ---
+        const ThreeDHealthScene = ({ populationGroups, isVisible, displayMessage }) => {
+            const mountRef = useRef(null);
+            const sceneObjectsRef = useRef(new window.THREE.Group()); // Group to hold all individual "people" meshes
+            const animationFrameId = useRef(null);
+            const controlsRef = useRef(null);
+
+            // Ref for the shared sphere geometry (dots)
+            const dotGeometryRef = useRef(null);
+
+            // Effect 1: Initial Scene Setup, Animation Loop, and Global Cleanup (runs ONCE on mount)
+            useEffect(() => {
+                const currentMount = mountRef.current;
+                if (!currentMount) return; // Should not happen often, but good for safety
+
+                // Ensure Three.js is loaded
+                if (typeof window.THREE === 'undefined' || typeof window.THREE.Scene === 'undefined' || typeof window.THREE.OrbitControls === 'undefined') {
+                    console.error('window.THREE.js or its components not loaded. Check script tags in HTML.');
+                    displayMessage('3D scene cannot load. Ensure all Three.js scripts are loaded correctly.', 'error');
+                    return;
+                }
+
+                const scene = new window.THREE.Scene();
+                scene.background = new window.THREE.Color(0x282c34);
+
+                const containerWidth = currentMount.clientWidth;
+                const containerHeight = currentMount.clientHeight;
+
+                const camera = new window.THREE.PerspectiveCamera(75, containerWidth / containerHeight, 0.1, 1000);
+                // Adjusted camera position for better default view, matching the screenshot
+                camera.position.set(0, 50, 100);
+
+                const renderer = new window.THREE.WebGLRenderer({ antialias: true });
+                renderer.setSize(containerWidth, containerHeight);
+                renderer.setPixelRatio(window.devicePixelRatio);
+                renderer.shadowMap.enabled = true; // IMPORTANT: Enable shadow maps for proper lighting
+
+                // Clear any existing canvas before appending a new one.
+                while (currentMount.firstChild) {
+                    currentMount.removeChild(currentMount.firstChild);
+                }
+                currentMount.appendChild(renderer.domElement);
+
+                // Store globally for debugging/external access, but primarily rely on local refs
+                window.__renderer = renderer;
+                window.__scene = scene;
+
+                // Lighting
+                const ambientLight = new window.THREE.AmbientLight(0xffffff, 0.6);
+                scene.add(ambientLight);
+                const directionalLight = new window.THREE.DirectionalLight(0xffffff, 0.8);
+                directionalLight.position.set(100, 150, 100);
+                directionalLight.castShadow = true;
+                scene.add(directionalLight);
+
+                // Ground Plane
+                const planeGeometry = new window.THREE.PlaneGeometry(200, 200);
+                const planeMaterial = new window.THREE.MeshStandardMaterial({ color: 0x444444, side: window.THREE.DoubleSide });
+                const plane = new window.THREE.Mesh(planeGeometry, planeMaterial);
+                plane.rotation.x = Math.PI / 2;
+                plane.receiveShadow = true;
+                scene.add(plane);
+
+                // Central Pillar (replacing clinic/hospital)
+                const centralPillarGeometry = new window.THREE.CylinderGeometry(15, 15, 40, 32);
+                const centralPillarMaterial = new window.THREE.MeshStandardMaterial({ color: 0x3b82f6 }); // Blue color
+                const centralPillar = new window.THREE.Mesh(centralPillarGeometry, centralPillarMaterial);
+                centralPillar.position.y = 20; // Half of its height
+                centralPillar.castShadow = true;
+                scene.add(centralPillar);
+
+                scene.add(sceneObjectsRef.current); // Add the group that will hold all people (dots)
+
+                // Orbit Controls for Camera
+                const controls = new window.THREE.OrbitControls(camera, renderer.domElement);
+                controlsRef.current = controls;
+
+                controls.enableDamping = true;
+                controls.dampingFactor = 0.25;
+                controls.screenSpacePanning = false;
+                controls.maxPolarAngle = Math.PI / 2;
+                // Point controls towards the center of the scene/ground
+                controls.target.set(0, 0, 0);
+
+                // Animation loop
+                const animate = (time) => {
+                    animationFrameId.current = requestAnimationFrame(animate);
+
+                    // Only update if Three.js objects are valid and the component is considered visible
+                    if (window.__renderer && window.__scene) {
+                        sceneObjectsRef.current.children.forEach(dotMesh => {
+                            dotMesh.rotation.y += 0.005; // Keep subtle rotation for dots
+                            if (dotMesh.userData.isUnhealthy) {
+                                const scaleFactor = 1 + Math.sin(time * 0.005) * 0.05;
+                                dotMesh.scale.set(scaleFactor, scaleFactor, scaleFactor);
+                            }
+                        });
+                        if (controlsRef.current) controlsRef.current.update();
+                        renderer.render(scene, camera);
+                    }
+                };
+                animate(0);
+
+                // Handle window resize
+                const handleResize = () => {
+                    if (currentMount && window.__renderer && window.__scene) {
+                        const newWidth = currentMount.clientWidth;
+                        const newHeight = currentMount.clientHeight;
+                        camera.aspect = newWidth / newHeight;
+                        camera.updateProjectionMatrix();
+                        renderer.setSize(newWidth, newHeight);
+                    }
+                };
+                window.addEventListener('resize', handleResize);
+
+                // Cleanup function for this useEffect (runs ONCE on unmount)
+                return () => {
+                    if (animationFrameId.current) {
+                        cancelAnimationFrame(animationFrameId.current);
+                    }
+                    window.removeEventListener('resize', handleResize);
+                    // Ensure renderer and its canvas are properly removed from the DOM
+                    if (window.__renderer && window.__renderer.domElement && window.__renderer.domElement.parentNode === currentMount) {
+                        currentMount.removeChild(window.__renderer.domElement);
+                    }
+                    if (controlsRef.current) {
+                        controlsRef.current.dispose();
+                        controlsRef.current = null;
+                    }
+                    if (window.__renderer) {
+                        window.__renderer.dispose();
+                        delete window.__renderer;
+                    }
+                    if (window.__scene) {
+                        // Dispose all objects, materials, and geometries in the scene
+                        window.__scene.traverse((object) => {
+                            if (object.isMesh) {
+                                if (object.geometry) object.geometry.dispose(); // Dispose geometry
+                                if (object.material) {
+                                    if (Array.isArray(object.material)) {
+                                        object.material.forEach(material => material.dispose());
+                                    } else {
+                                        object.material.dispose();
+                                    }
+                                }
+                            }
+                        });
+                        window.__scene.clear();
+                        delete window.__scene;
+                    }
+                    // Dispose shared dot geometry only when the component fully unmounts
+                    if (dotGeometryRef.current) {
+                        dotGeometryRef.current.dispose();
+                        dotGeometryRef.current = null;
+                    }
+                };
+            }, []); // Empty dependency array: runs only ONCE on mount and cleans up ONCE on unmount
+
+            {/* --- */}
+
+            {/* Effect 2: Populate/Update 3D Dot Figures (runs when population data changes) */}
+            useEffect(() => {
+                // Ensure Three.js is loaded and the main scene is set up before populating
+                if (!isVisible || typeof window.THREE === 'undefined' || !window.__scene) {
+                    return;
+                }
+
+                // Initialize dot geometry if it hasn't been
+                if (!dotGeometryRef.current) {
+                    dotGeometryRef.current = new window.THREE.SphereGeometry(3, 32, 16); // radius, widthSegments, heightSegments
+                }
+
+                const populationGroup = sceneObjectsRef.current;
+                // Dispose of old meshes and their materials before clearing
+                while (populationGroup.children.length > 0) {
+                    const obj = populationGroup.children[0];
+                    populationGroup.remove(obj);
+                    // Dispose materials (geometry is shared)
+                    if (obj.material) {
+                        if (Array.isArray(obj.material)) {
+                            obj.material.forEach(material => material.dispose());
+                        } else {
+                            obj.material.dispose();
+                        }
+                    }
+                }
+
+                const healthyColorBase = new window.THREE.Color(0x6cb6ff); // Blue for healthy
+                const atRiskColorBase = new window.THREE.Color(0xffcc66);  // Yellow/Orange for at-risk
+                const unhealthyColorBase = new window.THREE.Color(0xff6666); // Red for unhealthy
+
+                const centralAreaSize = 30; // Area around the central pillar to avoid direct overlap
+
+                populationGroups.forEach(group => {
+                    // Calculate number of people for this group (similar to earlier version for a larger sample)
+                    const numPeople = Math.min(300, Math.max(1, Math.floor(group.diabetes_amount * 2000)));
+
+                    for (let i = 0; i < numPeople; i++) {
+                        let baseColor;
+                        let isUnhealthy = false;
+                        if (group.access_score >= 0.8) {
+                            baseColor = healthyColorBase;
+                        } else if (group.access_score >= 0.5) {
+                            baseColor = atRiskColorBase;
+                        } else {
+                            baseColor = unhealthyColorBase;
+                            isUnhealthy = true;
+                        }
+
+                        // Add subtle random color tint (optional, but enhances visual variety)
+                        const tintedColor = baseColor.clone().offsetHSL(
+                            (Math.random() * 0.1) - 0.05, // Random hue shift
+                            (Math.random() * 0.1) - 0.05, // Random saturation shift
+                            (Math.random() * 0.1) - 0.05  // Random lightness shift
+                        );
+
+                        // Randomize scale slightly for visual variety
+                        const scaleVariation = 0.9 + (Math.random() * 0.2); // Scale between 0.9 and 1.1
+                        const initialScale = 0.2 * scaleVariation; // Base scale for dots
+
+                        const dotMaterial = new window.THREE.MeshStandardMaterial({ color: tintedColor });
+                        const dotMesh = new window.THREE.Mesh(dotGeometryRef.current, dotMaterial);
+
+                        dotMesh.scale.set(initialScale, initialScale, initialScale);
+                        dotMesh.castShadow = true;
+                        dotMesh.userData.isUnhealthy = isUnhealthy; // Store health status for pulsing animation
+
+                        let x, z;
+                        do {
+                            x = (Math.random() - 0.5) * 180; // Spread across a wider area
+                            z = (Math.random() - 0.5) * 180;
+                        } while (Math.sqrt(x * x + z * z) < centralAreaSize); // Avoid central pillar area
+
+                        dotMesh.position.set(x, 2, z); // Position dots slightly above the ground
+                        populationGroup.add(dotMesh);
+                    }
+                });
+            }, [populationGroups, isVisible, dotGeometryRef.current]); // Only re-run when population data or dot geometry changes.
+
+            return (
+                <div ref={mountRef} className="three-d-scene-container w-full h-full min-h-[400px] bg-gray-900 rounded-lg shadow-inner">
+                    {/* Three.js will append its canvas here */}
+                </div>
+            );
+        };
+
+        // Main App Component
+        function App() {
+            const [message, setMessage] = useState({ text: 'Welcome! Use your mouse to explore the 3D scene.', type: 'info' });
+            const [averageAccessScore, setAverageAccessScore] = useState(0);
+            const [gameEnded, setGameEnded] = useState(false);
+            const [selectedPolicy, setSelectedPolicy] = useState('vaccination_campaign'); // Default policy
+
+            const displayMessage = useCallback((text, type = 'info') => {
+                setMessage({ text, type });
+                const timer = setTimeout(() => {
+                    setMessage({ text: '', type: 'hidden' });
+                }, 5000);
+                return () => clearTimeout(timer);
+            }, []);
+
+            // Initial setup for the game, including populating groups and starting audio
+            useEffect(() => {
+                healthDataInstance.reset();
+                healthDataInstance.addGroup(new GroupData("Non-Hispanic White", 0.069, 0.85, 0.8, 0.3, 5500));
+                healthDataInstance.addGroup(new GroupData("Non-Hispanic Black", 0.121, 0.60, 0.7, 0.25, 3000));
+                healthDataInstance.addGroup(new GroupData("Hispanic", 0.117, 0.55, 0.65, 0.2, 2800));
+                healthDataInstance.addGroup(new GroupData("Asian", 0.091, 0.70, 0.75, 0.3, 4000));
+                healthDataInstance.addGroup(new GroupData("Rural Community", 0.15, 0.45, 0.5, 0.15, 2200));
+
+                setAverageAccessScore(healthDataInstance.calculateAverageAccessScore());
+
+                if (typeof Tone !== 'undefined' && Tone.context.state !== 'running') {
+                    Tone.start().then(() => {
+                        displayMessage('Audio context started. You can now hear game alerts!', 'info');
+                    }).catch(e => {
+                        console.error("Failed to start Tone.js audio context:", e);
+                        displayMessage('Audio playback might be restricted. Interact with the scene to enable.', 'error');
+                    });
+                } else if (typeof Tone !== 'undefined' && Tone.context.state === 'running') {
+                    displayMessage('Audio is enabled!', 'info');
+                } else {
+                    displayMessage('Audio library not loaded. Sound alerts will not play.', 'error');
+                }
+            }, [displayMessage]);
+
+            useEffect(() => {
+                if (!gameEnded && typeof Tone !== 'undefined' && Tone.context.state === 'running') {
+                    const currentAverageScore = healthDataInstance.calculateAverageAccessScore();
+
+                    if (healthDataInstance.population_groups.length >= MIN_GROUPS_FOR_GAME_END) {
+                        if (currentAverageScore >= WIN_ACCESS_SCORE_THRESHOLD) {
+                            displayMessage(`🎉 WIN! Average Access Score: ${currentAverageScore.toFixed(2)}. Population health is excellent!`, 'success');
+                            winSynth.triggerAttackRelease("C5", "8n", Tone.context.currentTime);
+                            setGameEnded(true);
+                        } else if (currentAverageScore <= LOSE_ACCESS_SCORE_THRESHOLD) {
+                            displayMessage(`💔 LOSE! Average Access Score: ${currentAverageScore.toFixed(2)}. Population health is critical!`, 'error');
+                            loseSynth.triggerAttackRelease("C3", "8n", Tone.context.currentTime);
+                            setGameEnded(true);
+                        }
+                    }
+                }
+            }, [averageAccessScore, gameEnded, displayMessage]);
+
+            const applyPolicy = useCallback(() => {
+                if (gameEnded) {
+                    displayMessage('Simulation has ended. Please restart to apply policies.', 'error');
+                    return;
+                }
+
+                let policyApplied = false;
+                healthDataInstance.population_groups.forEach(group => {
+                    let originalAccessScore = group.access_score;
+                    switch (selectedPolicy) {
+                        case 'vaccination_campaign':
+                            // Increase access score, more for lower scores (more impact where needed)
+                            group.access_score = Math.min(1.0, group.access_score + (1 - group.access_score) * 0.15); // Max 1.0
+                            displayMessage('Vaccination Campaign applied. Access scores improved.', 'info');
+                            policyApplied = true;
+                            break;
+                        case 'insulin_subsidy':
+                            // Increase access score, more for groups with lower monthly income
+                            if (group.monthly_income < 3500) {
+                                group.access_score = Math.min(1.0, group.access_score + (1 - group.access_score) * 0.20);
+                            } else {
+                                group.access_score = Math.min(1.0, group.access_score + (1 - group.access_score) * 0.05);
+                            }
+                            displayMessage('Insulin Subsidy applied. Lower income groups saw more improvement.', 'info');
+                            policyApplied = true;
+                            break;
+                        case 'community_health_programs':
+                             // General improvement, more significant for at-risk/unhealthy groups
+                            if (group.access_score < 0.8) {
+                                group.access_score = Math.min(1.0, group.access_score + (1 - group.access_score) * 0.25);
+                            } else {
+                                group.access_score = Math.min(1.0, group.access_score + 0.05); // Minor boost for already healthy
+                            }
+                            displayMessage('Community Health Programs launched. Overall access improved, especially for at-risk groups.', 'info');
+                            policyApplied = true;
+                            break;
+                        default:
+                            displayMessage('No policy selected or unknown policy.', 'error');
+                            break;
+                    }
+                    if (policyApplied && originalAccessScore !== group.access_score) {
+                         // Force update to trigger 3D scene re-render
+                         // By creating a new array, React detects a state change
+                         setAverageAccessScore(healthDataInstance.calculateAverageAccessScore());
+                    }
+                });
+                // Ensure the population groups are marked as changed to trigger 3D scene update
+                // Even if no specific policy changed an individual score, the average score might
+                // or we want to ensure the 3D scene always reflects latest group data.
+                healthDataInstance.population_groups = [...healthDataInstance.population_groups];
+                setAverageAccessScore(healthDataInstance.calculateAverageAccessScore()); // Recalculate and update
+            }, [selectedPolicy, gameEnded, displayMessage]);
+
+
+            // Calculate statistics
+            const healthyCount = healthDataInstance.population_groups.filter(g => g.access_score >= 0.8).length;
+            const atRiskCount = healthDataInstance.population_groups.filter(g => g.access_score >= 0.5 && g.access_score < 0.8).length;
+            const affectedCount = healthDataInstance.population_groups.filter(g => g.access_score < 0.5).length;
+
+
+            return (
+                <div className="min-h-screen w-full bg-gray-900 text-gray-100 flex flex-col items-center justify-between p-4 relative">
+                    {/* Message Box */}
+                    {message.text && message.type !== 'hidden' && (
+                        <div className={`message-box ${message.type === 'info' ? 'bg-blue-500 text-white' : ''}
+                            ${message.type === 'success' ? 'bg-green-500 text-white' : ''}
+                            ${message.type === 'error' ? 'bg-red-500 text-white' : ''}
+                            `}>
+                            {message.text}
+                        </div>
+                    )}
+
+                    {/* Top Section - Title and Average Score */}
+                    <div className="w-full text-center py-4 z-10">
+                        <h1 className="text-3xl font-bold text-indigo-400">
+                            3D Population Health Simulation
+                        </h1>
+                         <p className="text-lg text-gray-300 mt-2">
+                            Current Average Access Score: <span className={`font-bold ${averageAccessScore >= WIN_ACCESS_SCORE_THRESHOLD ? 'text-green-400' : averageAccessScore <= LOSE_ACCESS_SCORE_THRESHOLD ? 'text-red-400' : 'text-yellow-400'}`}>{averageAccessScore.toFixed(2)}</span>
+                        </p>
+                    </div>
+
+                    {/* Main 3D Simulation Area */}
+                    <div className="flex flex-col items-center justify-center w-full max-w-4xl mx-auto flex-grow">
+                        <ThreeDHealthScene
+                            populationGroups={healthDataInstance.population_groups}
+                            isVisible={true}
+                            displayMessage={displayMessage}
+                        />
+                        <p className="mt-2 text-sm text-gray-400 text-center z-10">
+                            Use mouse to rotate view. Colors: <span className="text-blue-400">Healthy</span>, <span className="text-yellow-400">At-Risk</span>, <span className="text-red-400">Unhealthy</span> (pulsing).
+                        </p>
+                    </div>
+
+                    {/* Bottom Control Panel */}
+                    <div className="control-panel z-10">
+                        {/* Statistics */}
+                        <div className="flex space-x-6">
+                            <div className="stat-item">
+                                <span className="text-green-400 stat-value">{healthyCount}</span>
+                                <span className="text-gray-300">Healthy</span>
+                            </div>
+                            <div className="stat-item">
+                                <span className="text-yellow-400 stat-value">{atRiskCount}</span>
+                                <span className="text-gray-300">At Risk</span>
+                            </div>
+                            <div className="stat-item">
+                                <span className="text-red-400 stat-value">{affectedCount}</span>
+                                <span className="text-gray-300">Affected</span>
+                            </div>
+                        </div>
+
+                        {/* Policy Selection and Apply Button */}
+                        <div className="flex items-center space-x-3">
+                            <select
+                                className="policy-select"
+                                value={selectedPolicy}
+                                onChange={(e) => setSelectedPolicy(e.target.value)}
+                                disabled={gameEnded}
+                            >
+                                <option value="vaccination_campaign">Vaccination Campaign</option>
+                                <option value="insulin_subsidy">Insulin Subsidy</option>
+                                <option value="community_health_programs">Community Health Programs</option>
+                            </select>
+                            <button
+                                onClick={applyPolicy}
+                                className="button-primary"
+                                disabled={gameEnded}
+                            >
+                                Apply Policy
+                            </button>
+                        </div>
+
+                        {/* Game Control Buttons */}
+                        <div className="flex space-x-3">
+                            <button
+                                onClick={() => {
+                                    healthDataInstance.reset();
+                                    setGameEnded(false);
+                                    setAverageAccessScore(healthDataInstance.calculateAverageAccessScore()); // Recalculate after reset
+                                    displayMessage('Simulation reset. Begin again!', 'info');
+                                }}
+                                className="button-primary bg-red-600 hover:bg-red-700"
+                            >
+                                Reset
+                            </button>
+                            {/* The "Start Simulation" button is implied by the reset, and initial state is auto-started.
+                                A true "Start" button would be on an intro page if re-introduced.
+                                For now, "Reset" acts as a start for a new run. */}
+                        </div>
+                    </div>
+
+                    {gameEnded && (
+                        <div className="absolute inset-0 bg-black bg-opacity-75 flex items-center justify-center flex-col z-20">
+                            <h2 className="text-5xl font-bold text-white mb-4">
+                                {averageAccessScore >= WIN_ACCESS_SCORE_THRESHOLD ? 'Simulation Complete! 🎉' : 'Simulation Ended 💔'}
+                            </h2>
+                            <p className="text-2xl text-white mb-6">
+                                Final Average Access Score: {averageAccessScore.toFixed(2)}
+                            </p>
+                            <button
+                                onClick={() => {
+                                    healthDataInstance.reset();
+                                    setGameEnded(false);
+                                    setAverageAccessScore(healthDataInstance.calculateAverageAccessScore()); // Recalculate after reset
+                                    displayMessage('Simulation reset. Begin again!', 'info');
+                                }}
+                                className="px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl shadow-lg transform transition duration-300 hover:scale-105 active:scale-95"
+                            >
+                                Restart Simulation
+                            </button>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // Render the App component into the root div
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
